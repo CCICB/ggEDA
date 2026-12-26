@@ -123,7 +123,87 @@ test_that("ggEDA raises error for invalid column inputs", {
 test_that("ggEDA returns column information when return='column_info'", {
   result <- ggstack(data = mock_data, return = "column_info", verbose = FALSE)
   expect_s3_class(result, "data.frame")
-  expect_true(all(c("colnames", "coltype", "plottable", "palette") %in% colnames(result)))
+  expect_true(all(c("colnames", "coltype", "plottable", "reason_not_plottable", "palette") %in% colnames(result)))
+})
+
+test_that("ggEDA records reason_not_plottable and includes it in skip messages", {
+  df <- data.frame(
+    ID = 1:10,
+    Num = 1:10,
+    Num_tooltip = letters[1:10],
+    Ignored_ignore = 1:10,
+    TooMany = LETTERS[1:10],
+    Excluded = 1:10,
+    Invalid = Sys.Date() + 1:10,
+    stringsAsFactors = FALSE
+  )
+
+  col_info <- suppressWarnings(ggstack(
+    data = df,
+    col_id = "ID",
+    cols_to_plot = c("Num", "Num_tooltip", "Ignored_ignore", "TooMany", "Invalid"),
+    maxlevels = 5,
+    return = "column_info",
+    verbose = FALSE
+  ))
+
+  reasons <- stats::setNames(col_info$reason_not_plottable, col_info$colnames)
+  expect_true(is.na(reasons[["Num"]]))
+  expect_equal(reasons[["ID"]], "coltype is 'id'; not in cols_to_plot")
+  expect_equal(reasons[["Num_tooltip"]], "coltype is 'tooltip'")
+  expect_equal(reasons[["Ignored_ignore"]], "matches ignore_column_regex ('_ignore$')")
+  expect_equal(reasons[["TooMany"]], "categorical with > 5 unique values")
+  expect_equal(reasons[["Excluded"]], "not in cols_to_plot")
+  expect_equal(reasons[["Invalid"]], "coltype is 'invalid'")
+})
+
+cli::test_that_cli("ggstack skip messages display reason_not_plottable in brackets", configs = "plain", {
+  df <- data.frame(
+    ID = 1:10,
+    Num = 1:10,
+    Num_tooltip = letters[1:10],
+    Ignored_ignore = 1:10,
+    TooMany = LETTERS[1:10],
+    Excluded = 1:10,
+    Invalid = Sys.Date() + 1:10,
+    stringsAsFactors = FALSE
+  )
+
+  msgs <- suppressWarnings(testthat::capture_messages(
+    ggstack(
+      data = df,
+      col_id = "ID",
+      cols_to_plot = c("Num", "Num_tooltip", "Ignored_ignore", "TooMany", "Invalid"),
+      maxlevels = 5,
+      verbose = 2
+    )
+  ))
+
+  expect_true(any(grepl("Skipping column TooMany \\(categorical with > 5 unique values\\)", msgs)))
+  expect_true(any(grepl("Skipping column Ignored_ignore \\(matches ignore_column_regex \\('_ignore\\$'\\)\\)", msgs)))
+  expect_true(any(grepl("Skipping column Invalid \\(coltype is 'invalid'\\)", msgs)))
+  expect_true(any(grepl("Skipping column Num_tooltip \\(coltype is 'tooltip'\\)", msgs)))
+  expect_true(any(grepl("Skipping column Excluded \\(not in cols_to_plot\\)", msgs)))
+})
+
+cli::test_that_cli("ggstack skip messages indicate when columns exceed max_plottable_cols", configs = "plain", {
+  df <- data.frame(ID = 1:5)
+  for (i in 1:4) {
+    df[[paste0("Col", i)]] <- seq_len(5) + i
+  }
+
+  msgs <- testthat::capture_messages(
+    ggstack(
+      data = df,
+      col_id = "ID",
+      max_plottable_cols = 2,
+      verbose = 2
+    )
+  )
+
+  skip_msgs <- msgs[grepl("Skipping column", msgs)]
+  expect_length(skip_msgs, 2)
+  expect_true(all(grepl("\\(exceeds max_plottable_cols \\(2\\)\\)", skip_msgs)))
 })
 
 test_that("ggEDA returns processed data when return='data'", {
