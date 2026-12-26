@@ -50,6 +50,7 @@ tibble with the following columns:
 \item coltype (categorical/numeric/tooltip/invalid)
 \item ndistinct (number of distinct values)
 \item plottable (should this column be plotted)
+\item reason_not_plottable (why the column is not plottable, or NA if plottable)
 \item tooltip_col (the name of the column to use as the tooltip) or NA if no obvious tooltip column found
 }
 }

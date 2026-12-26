@@ -234,7 +234,9 @@ ggstack <- function(
     }
 
     # Apply New plottable columns
+    lgl_exceeds_max_plottable <- df_col_info$plottable & !(df_col_info$colnames %in% plottable_cols)
     df_col_info$plottable <- df_col_info$colnames %in% plottable_cols
+    df_col_info$reason_not_plottable[lgl_exceeds_max_plottable] <- paste0("exceeds max_plottable_cols (", max_plottable_cols, ")")
 
   }
 
@@ -252,6 +254,7 @@ ggstack <- function(
       ndistinct <- df_col_info[["ndistinct"]][i]
       ndistinct_including_na <- df_col_info[["ndistinct_including_na"]][i]
       plottable <- df_col_info[["plottable"]][i]
+      reason_not_plottable <- df_col_info[["reason_not_plottable"]][i]
       palette <- unlist(df_col_info[["palette"]][i])
 
 
@@ -261,7 +264,10 @@ ggstack <- function(
         if (colname == col_id) {
           return(NULL)
         }
-        if (verbose >= 2) cli::cli_alert_warning("{.warn Skipping} column {.strong {colname}}")
+        if (verbose >= 2) {
+          reason_suffix <- if (!is.na(reason_not_plottable) && nzchar(reason_not_plottable)) paste0(" (", reason_not_plottable, ")") else ""
+          cli::cli_alert_warning("{.warn Skipping} column {.strong {colname}}{reason_suffix}")
+        }
         return(NULL)
       } else {
         if (verbose >= 2) cli::cli_alert_success("{.success Plotting} column {.strong {colname}}")
@@ -551,7 +557,8 @@ ggstack <- function(
 #' 2) coltype (categorical/numeric/tooltip/invalid)
 #' 3) ndistinct (number of distinct values)
 #' 4) plottable (should this column be plotted)
-#' 4) tooltip_col (the name of the column to use as the tooltip) or NA if no obvious tooltip column found
+#' 5) reason_not_plottable (why the column is not plottable, or NA if plottable)
+#' 6) tooltip_col (the name of the column to use as the tooltip) or NA if no obvious tooltip column found
 #'
 #'
 column_info_table <- function(data, maxlevels = 6, col_id = NULL, cols_to_plot, tooltip_column_suffix = "_tooltip", ignore_column_regex = "_ignore$", palettes, colours_default, colours_default_logical, verbose) {
@@ -578,14 +585,26 @@ column_info_table <- function(data, maxlevels = 6, col_id = NULL, cols_to_plot, 
   # 3) The`cols_to_plot` variable is suppplied and column names are NOT in the list of cols_to_plot
   # 4) Their colnames match the _ignore suffix
   lgl_too_many_levels <- df_column_info$coltype == "categorical" & df_column_info$ndistinct > maxlevels
+  lgl_invalid_coltype <- df_column_info$coltype %in% c("invalid", "id", "tooltip")
+  lgl_not_in_cols_to_plot <- if (!is.null(cols_to_plot)) !(df_column_info$colnames %in% cols_to_plot) else rep(FALSE, nrow(df_column_info))
+  lgl_ignored <- if (!is.null(ignore_column_regex)) grepl(x = df_column_info$colnames, pattern = ignore_column_regex) else rep(FALSE, nrow(df_column_info))
 
   df_column_info[["plottable"]] <-
-    !lgl_too_many_levels & !df_column_info$coltype %in% c("invalid", "id", "tooltip") &
-      (is.null(cols_to_plot) | df_column_info$colnames %in% c(cols_to_plot))
+    !lgl_too_many_levels & !lgl_invalid_coltype & !lgl_not_in_cols_to_plot & !lgl_ignored
 
-  # Only check colnames_match ignore_column_regex suffix if not NULL
-  if(!is.null(ignore_column_regex))
-    df_column_info[["plottable"]] <- df_column_info[["plottable"]] & (!grepl(x = df_column_info$colnames, pattern = ignore_column_regex))
+  df_column_info[["reason_not_plottable"]] <- vapply(
+    seq_len(nrow(df_column_info)),
+    function(i) {
+      reasons <- c(
+        if (lgl_too_many_levels[i]) paste0("categorical with > ", maxlevels, " unique values"),
+        if (lgl_invalid_coltype[i]) paste0("coltype is '", df_column_info$coltype[i], "'"),
+        if (lgl_not_in_cols_to_plot[i]) "not in cols_to_plot",
+        if (lgl_ignored[i]) paste0("matches ignore_column_regex ('", ignore_column_regex, "')")
+      )
+      if (length(reasons) == 0L) NA_character_ else paste(reasons, collapse = "; ")
+    },
+    character(1)
+  )
 
   if (sum(lgl_too_many_levels) > 0) {
     char_cols_with_too_many_levels <- df_column_info$colnames[lgl_too_many_levels]
